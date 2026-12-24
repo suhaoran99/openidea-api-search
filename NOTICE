@@ -1,0 +1,25 @@
+API Search for OpenIDEA
+Copyright (c) 2026 suhaoran
+
+本插件扫描器复用 Apipost Helper for OpenIDEA（Copyright (c) 2026 iSaddam，MIT License）；
+本插件自身以 MIT License 发布，见 LICENSE。
+
+以下第三方组件随发行包（含 dist/plugin.wasm）一起分发，按其各自许可使用：
+
+OpenIDEA plugin SDK（crate `openidea-plugin` 0.1.0，tag v0.1.62）
+    Copyright 2026 OpenIDEA contributors
+    来源：https://github.com/l0ng-ai/openidea/tree/v0.1.62/sdk/rust/openidea-plugin
+    许可：Apache License, Version 2.0
+
+    SDK 以依赖形式参与编译，生成的 Wasm 组件内含其代码；本插件未修改 SDK 源码。
+    Apache License 2.0 完整文本见本发行包中的 COPYING。
+
+其余编译进 Wasm 的第三方依赖见 Cargo.lock：
+    serde / serde_core / serde_derive / serde_json —— MIT OR Apache-2.0
+        Copyright (c) Erick Tryzelaar, David Tolnay and contributors
+    wit-bindgen / wit-bindgen-core / wit-bindgen-rust / wit-bindgen-rust-macro
+        —— Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+        Copyright (c) Alex Crichton and contributors
+
+以上第三方 MIT 许可正文与本包 LICENSE 的 MIT 正文相同，版权归各自作者所有；
+Apache License 2.0 完整文本见本发行包中的 COPYING。

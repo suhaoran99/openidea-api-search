@@ -1,0 +1,35 @@
+id = "suhaoran.api-search"
+name = "API Search"
+version = "0.1.0"
+description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码（独立快捷键弹窗）。"
+authors = ["suhaoran"]
+license = "MIT"
+categories = ["frameworks", "tools"]
+engines.openidea = "^1.25"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["project.read"]
+
+[[contributes.commands]]
+id = "search"
+title = "API Search: 搜索接口"
+category = "API Search"
+
+[[contributes.keymaps]]
+command = "search"
+key = "Ctrl+Alt+N"
+mac = "Meta+Alt+N"
+
+[[contributes.dialogs]]
+id = "search"
+title = "API Search"
+web = "web/search.html"
+width = 820
+height = 520
+popup = true
+
+[[contributes.menus]]
+menu = "tools"
+command = "search"
