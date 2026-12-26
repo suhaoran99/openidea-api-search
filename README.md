@@ -38,7 +38,7 @@
 
 1. 打开 OpenIDEA → **Settings › Plugins**
 2. 右上角齿轮菜单 → **Install Plugin from Package File…**
-3. 选择 `dist/suhaoran.api-search-0.1.1.oiplugin`
+3. 选择 `dist/suhaoran.api-search-0.1.2.oiplugin`
 4. 未签名包会提示，确认继续即可
 
 ### 从源码构建
@@ -53,7 +53,7 @@ cd openidea-api-search
 cargo test
 openidea-plugin build .
 openidea-plugin check .
-openidea-plugin pack . --out dist/suhaoran.api-search-0.1.1.oiplugin
+openidea-plugin pack . --out dist/suhaoran.api-search-0.1.2.oiplugin
 ```
 
 
