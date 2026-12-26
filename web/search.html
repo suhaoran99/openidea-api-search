@@ -346,6 +346,19 @@ if (window.openidea && window.openidea.onMessage) {
   });
 }
 
+// WebView 里 autofocus 不可靠：加载后多次尝试抓焦点，窗口重获焦点时也立即抓回输入框
+for (const delay of [0, 60, 200, 500]) setTimeout(() => input.focus(), delay);
+window.addEventListener("focus", () => input.focus(), true);
+// 焦点不在输入框时敲的可打印字符重定向进去（保留首字符，不然还得点一下才能打字）
+window.addEventListener("keydown", event => {
+  if (document.activeElement === input || event.isComposing) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+  event.preventDefault();
+  input.focus();
+  input.setRangeText(event.key, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, "end");
+  input.dispatchEvent(new Event("input"));
+}, true);
+
 input.focus();
 requestScan();
 </script>
