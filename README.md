@@ -100,8 +100,10 @@ GET   /api/user/detail
 | 能力 | 级别 | 用途 |
 | --- | --- | --- |
 | `project.read` | 必需（低风险） | 扫描项目中的 Java/Kotlin Controller 源码，读取路径与注释 |
+| `storage` | 必需（低风险） | 保存上次搜索关键字与扫描结果缓存 |
+| `editor.read` | 必需（低风险） | 读取已打开编辑器列表，判断是否存在未保存的 Java/Kotlin 修改，决定是否跳过扫描缓存 |
 
-插件不声明 `net:*`、`storage`、`project.write`、`clipboard`、`process:*` 等能力。
+插件不声明 `net:*`、`project.write`、`clipboard`、`process:*` 等能力。
 
 ## 已知限制
 
@@ -110,7 +112,7 @@ GET   /api/user/detail
 - 扫描上限为 4000 个 Controller 文件，超出会被截断
 - 不解析依赖 Jar 中的 DTO，也不展示请求/响应模型（精简版不包含该功能）
 - `@ApiIgnore` / `@Hidden` 标记的接口不会出现在结果中
-- 如果旧插件或自定义 IDEA keymap 在 **Settings › Keymap** 里把 `Alt+Meta+N` 绑定给了已不存在的 action，会覆盖本插件默认快捷键；需在 Keymap 中删除旧的无效绑定，或直接给 `API Search: 搜索接口` 单独绑定快捷键
+- 0.1.0 的旧默认快捷键是 `Opt+Cmd+N` / `Ctrl+Alt+N`；若 Keymap 中仍保留旧绑定或自定义绑定，它会覆盖 0.1.1 的新默认快捷键 `Cmd+Shift+/` / `Ctrl+Alt+/`；需在 Keymap 中删除旧绑定，或直接给 `API Search: 搜索接口` 单独绑定快捷键
 
 ## 目录结构
 
