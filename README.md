@@ -6,7 +6,7 @@
 
 ## 功能
 
-- **独立快捷键弹窗**：默认 `Opt+Cmd+N`（macOS，`Meta+Alt+N`），Windows/Linux 为 `Ctrl+Alt+N`，可在 **Settings › Keymap** 中修改
+- **独立快捷键弹窗**：默认 `Cmd+Shift+/`（macOS，`Meta+Shift+Slash`），Windows/Linux 为 `Ctrl+Alt+/`，可在 **Settings › Keymap** 中修改
 - **按接口完整路径搜索**：类级 `@RequestMapping` + 方法级 `@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping` 拼接后的完整路径，支持一个方法声明多个路径
 - **按中文注释搜索**：
   - 方法 Javadoc：`/** 查询用户详情 */`
@@ -16,13 +16,15 @@
 - **按 Controller / 方法 / 包名搜索**
 - **多关键词 AND 搜索**：空格分隔，所有关键词都命中才显示
 - **实时过滤与关键字高亮**：不区分大小写，结果按路径相关度排序
+- **记住上次搜索**：每次打开弹窗自动回填上次关键字并全选，列表默认展示上次的搜索结果
+- **扫描结果缓存**：按项目 generation 与相关设置缓存扫描结果，再次打开秒开；有未保存的 Java/Kotlin 文件或磁盘文件变化时自动重扫
 - **键盘与鼠标操作**：
   - `↑` / `↓` 选择结果
   - `Enter` 跳到源码声明位置并关闭弹窗
   - 鼠标点击结果同样跳转
   - `Esc` 或点击弹窗外部关闭
 - **中文输入法友好**：IME 组合输入期间不会误触发 Enter / 方向键
-- **最小权限**：只申请 `project.read`，无网络、无存储写入、无剪贴板、无 `project.write`
+- **最小权限**：只申请 `project.read`、`storage`、`editor.read` 三个 Low risk 能力；无网络、无剪贴板、无 `project.write`；storage 只用来存上次搜索与扫描缓存
 
 ## 兼容性
 
@@ -36,7 +38,7 @@
 
 1. 打开 OpenIDEA → **Settings › Plugins**
 2. 右上角齿轮菜单 → **Install Plugin from Package File…**
-3. 选择 `dist/suhaoran.api-search-0.1.0.oiplugin`
+3. 选择 `dist/suhaoran.api-search-0.1.1.oiplugin`
 4. 未签名包会提示，确认继续即可
 
 ### 从源码构建
@@ -51,14 +53,14 @@ cd openidea-api-search
 cargo test
 openidea-plugin build .
 openidea-plugin check .
-openidea-plugin pack . --out dist/suhaoran.api-search-0.1.0.oiplugin
+openidea-plugin pack . --out dist/suhaoran.api-search-0.1.1.oiplugin
 ```
 
 
 ## 使用
 
 1. 在 OpenIDEA 中打开一个包含 Spring Controller 的项目
-2. 按 `Opt+Cmd+N`（Windows/Linux：`Ctrl+Alt+N`）
+2. 按 `Cmd+Shift+/`（Windows/Linux：`Ctrl+Alt+/`）
 3. 在弹窗输入：
    - 完整路径：`/api/user/detail`
    - 路径片段：`user`
@@ -67,7 +69,7 @@ openidea-plugin pack . --out dist/suhaoran.api-search-0.1.0.oiplugin
    - 组合关键词：`用户 列表`（所有关键词都需命中）
 4. `↑` / `↓` 选择，`Enter` 或鼠标点击跳转到 Controller 方法声明位置
 
-弹窗打开时会重新扫描当前项目接口，保证结果反映最新源码。首次打开可能需要短暂等待扫描完成。
+弹窗打开时先用上次搜索关键字回填输入框并展示过滤结果；扫描结果有持久缓存，文件变化或存在未保存的 Java/Kotlin 编辑器时会重新扫描，保证结果反映最新源码。首次扫描（无缓存）可能需要短暂等待。
 
 ## 搜索匹配规则
 
