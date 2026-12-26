@@ -7,9 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use openidea_plugin::{Error, Project, Task, TextQuery, host};
+use serde::{Deserialize, Serialize};
 
 /// 参数来源，决定上传到 Apipost 的哪个字段。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParamKind {
     Path,
     Query,
@@ -21,7 +22,7 @@ pub enum ParamKind {
     Part,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Param {
     pub name: String,
     pub ty: String,
@@ -32,7 +33,7 @@ pub struct Param {
     pub order: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Api {
     pub name: String,
     pub method: String,
@@ -126,7 +127,7 @@ impl Api {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
     pub ty: String,
@@ -165,7 +166,7 @@ impl Field {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ClassInfo {
     pub name: String,
     pub package: String,
@@ -2439,6 +2440,7 @@ fn parse_field(decl: &str, doc: &str) -> Option<Field> {
 /// 扫描整个项目（Java 源文件），返回接口和 DTO 字段表。
 /// 只按注解找 Controller，不再遍历全部 Java 文件：几千个文件逐个读会超出
 /// 单次调用预算，而 Controller 通常只占十分之一。
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScanOutcome {
     pub apis: Vec<Api>,
     pub classes: HashMap<String, ClassInfo>,
@@ -2448,6 +2450,9 @@ pub struct ScanOutcome {
     pub limit_hit: bool,
     /// 从依赖 Jar 补进来的 DTO 数量。
     pub jar_classes: usize,
+    /// 本次结果直接取自持久缓存，没有重新扫描。
+    #[serde(skip)]
+    pub cached: bool,
 }
 
 /// 类级注解；`\b` 保证不会误伤 `@ControllerAdvice`。
@@ -2531,6 +2536,17 @@ pub fn scan_files_with(
     task: Option<&Task>,
     constants: &HashMap<String, String>,
 ) -> (Vec<Api>, HashMap<String, ClassInfo>) {
+    let mut memo = SourceMemo::new();
+    scan_files_with_memo(project, files, task, constants, &mut memo)
+}
+
+fn scan_files_with_memo(
+    project: &Project,
+    files: &[String],
+    task: Option<&Task>,
+    constants: &HashMap<String, String>,
+    memo: &mut SourceMemo,
+) -> (Vec<Api>, HashMap<String, ClassInfo>) {
     let mut apis = Vec::new();
     let mut classes = HashMap::new();
     for (i, f) in files.iter().enumerate() {
@@ -2542,10 +2558,10 @@ pub fn scan_files_with(
             t.report(i as u32, Some(files.len() as u32), Some(f));
         }
         // 单个文件读失败（编码、权限）不影响整体扫描
-        let Ok(text) = project.read_file(&f) else {
+        let Some(text) = memo.read(project, f) else {
             continue;
         };
-        let (a, c) = scan_text_with(&f, &text, constants);
+        let (a, c) = scan_text_with(f, &text, constants);
         apis.extend(a);
         for info in c {
             classes.insert(info.name.clone(), info);
@@ -2560,6 +2576,7 @@ fn resolve_classes(
     apis: &[Api],
     classes: &mut HashMap<String, ClassInfo>,
     limit_hit: &mut bool,
+    memo: &mut SourceMemo,
 ) -> Result<(), Error> {
     for _ in 0..3 {
         let mut wanted: Vec<String> = Vec::new();
@@ -2596,7 +2613,7 @@ fn resolve_classes(
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let Ok(text) = project.read_file(&path) else {
+            let Some(text) = memo.read(project, &path) else {
                 continue;
             };
             let (_, found_classes) = scan_text(&path, &text);
@@ -2651,8 +2668,131 @@ fn inherit_interface_apis(apis: &mut Vec<Api>, classes: &HashMap<String, ClassIn
     }
 }
 
-/// 扫描整个项目，返回接口和 DTO 字段表。
+/// 单次扫描内的源码内存缓存：同一文件（Controller 既收集常量又解析接口，
+/// DTO 还可能被多轮 resolve 重复读取）只通过 host 读一次。
+struct SourceMemo {
+    texts: HashMap<String, Option<String>>,
+}
+
+impl SourceMemo {
+    fn new() -> Self {
+        Self {
+            texts: HashMap::new(),
+        }
+    }
+
+    fn read(&mut self, project: &Project, path: &str) -> Option<String> {
+        if let Some(cached) = self.texts.get(path) {
+            return cached.clone();
+        }
+        let text = project.read_file(path).ok();
+        self.texts.insert(path.to_string(), text.clone());
+        text
+    }
+}
+
+// ===== 扫描结果持久缓存 =====
+// 中大型项目一次扫描要读、解析成百上千个 Java 文件。结果按「项目根 + generation +
+// 相关设置」落在插件 storage 里（单槽，后写覆盖），命中时零文件读取直接返回。
+// generation 随磁盘文件增删改递增；未保存的编辑器修改不会提升它，所以命中前
+// 还要查一遍脏的 Java/Kotlin 编辑器，有就重扫。
+const CACHE_KEY: &str = "scanCache";
+const CACHE_FORMAT: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct ScanCache {
+    format: u32,
+    root: String,
+    generation: u64,
+    max_files: usize,
+    mappings: String,
+    outcome: ScanOutcome,
+}
+
+fn scan_mappings() -> String {
+    host::setting_string("annotationMappings").unwrap_or_default()
+}
+
+/// 有未保存的 Java/Kotlin 编辑器时不能信缓存：read_file 会优先给未保存内容，
+/// 而 generation 只在磁盘文件变化时递增。
+fn has_dirty_sources() -> bool {
+    match host::open_editors() {
+        Ok(editors) => editors
+            .iter()
+            .any(|e| e.dirty && (e.path.ends_with(".java") || e.path.ends_with(".kt"))),
+        // 拿不到编辑器列表（非窗口上下文 / 未授权）时宁可不走缓存。
+        Err(_) => true,
+    }
+}
+
+fn load_cached(
+    root: &str,
+    generation: u64,
+    max_files: usize,
+    mappings: &str,
+) -> Option<ScanOutcome> {
+    if has_dirty_sources() {
+        return None;
+    }
+    let raw = host::storage::get(CACHE_KEY).ok().flatten()?;
+    let cache: ScanCache = serde_json::from_str(&raw).ok()?;
+    if cache.format != CACHE_FORMAT
+        || cache.root != root
+        || cache.generation != generation
+        || cache.max_files != max_files
+        || cache.mappings != mappings
+    {
+        return None;
+    }
+    let mut outcome = cache.outcome;
+    outcome.cached = true;
+    Some(outcome)
+}
+
+fn store_cache(
+    root: &str,
+    generation: u64,
+    max_files: usize,
+    mappings: &str,
+    outcome: &ScanOutcome,
+) {
+    let cache = ScanCache {
+        format: CACHE_FORMAT,
+        root: root.to_string(),
+        generation,
+        max_files,
+        mappings: mappings.to_string(),
+        outcome: outcome.clone(),
+    };
+    let Ok(raw) = serde_json::to_string(&cache) else {
+        return;
+    };
+    // 写失败（例如超过 storage 配额）只是下次重扫，不影响本次结果。
+    let _ = host::storage::set(CACHE_KEY, &raw);
+}
+
+/// 扫描整个项目，返回接口和 DTO 字段表。命中缓存时直接返回上次结果。
 pub fn scan_project(project: &Project, max_files: usize) -> Result<ScanOutcome, Error> {
+    let root = project.root().ok();
+    let generation = project.generation().ok();
+    let mappings = scan_mappings();
+    if let (Some(root), Some(generation)) = (root.as_deref(), generation) {
+        if let Some(outcome) = load_cached(root, generation, max_files, &mappings) {
+            return Ok(outcome);
+        }
+    }
+    let mut outcome = scan_project_uncached(project, max_files)?;
+    outcome.cached = false;
+    // 扫描期间文件又变了就不写缓存，免得把半截状态当成某个 generation 的结果。
+    if let (Some(root), Some(generation)) = (root.as_deref(), generation) {
+        if project.generation().ok() == Some(generation) {
+            store_cache(root, generation, max_files, &mappings, &outcome);
+        }
+    }
+    Ok(outcome)
+}
+
+fn scan_project_uncached(project: &Project, max_files: usize) -> Result<ScanOutcome, Error> {
     let task = host::begin_task("API Search: 扫描接口", true);
     task.report(0, None, Some("正在查找 Controller…"));
 
@@ -2683,8 +2823,9 @@ pub fn scan_project(project: &Project, max_files: usize) -> Result<ScanOutcome, 
 
     // 路径常量常单独放在 ApiPaths 之类的小文件里，先把项目内的常量收齐，
     // 否则 `@GetMapping(ApiPaths.USER)` 会退化成空路径。
-    let constants = collect_constants(project, &files, &task);
-    let (mut apis, mut classes) = scan_files_with(project, &files, Some(&task), &constants);
+    let mut memo = SourceMemo::new();
+    let constants = collect_constants(project, &files, &task, &mut memo);
+    let (mut apis, mut classes) = scan_files_with_memo(project, &files, Some(&task), &constants, &mut memo);
     limit_hit |= truncated;
     // 扫描时还没找到的常量引用，这里用完整常量表再补一次
     for api in &mut apis {
@@ -2697,7 +2838,7 @@ pub fn scan_project(project: &Project, max_files: usize) -> Result<ScanOutcome, 
         }
     }
     task.report(0, None, Some("正在解析请求体字段…"));
-    resolve_classes(project, &apis, &mut classes, &mut limit_hit)?;
+    resolve_classes(project, &apis, &mut classes, &mut limit_hit, &mut memo)?;
     // 精简版不解析依赖 Jar 中的 DTO；搜索跳转只需要接口路径与注释。
     let jar_classes = 0;
     inherit_interface_apis(&mut apis, &classes);
@@ -2721,6 +2862,7 @@ pub fn scan_project(project: &Project, max_files: usize) -> Result<ScanOutcome, 
         files: files.len(),
         limit_hit,
         jar_classes,
+        cached: false,
     })
 }
 
@@ -2731,9 +2873,12 @@ fn collect_constants(
     project: &Project,
     controllers: &[String],
     task: &Task,
+    memo: &mut SourceMemo,
 ) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut files: Vec<String> = controllers.to_vec();
+    // 去重走集合，别在几千个命中里用 Vec::contains 做 O(n²)。
+    let mut seen: HashSet<String> = controllers.iter().cloned().collect();
     if let Ok(found) = project.search_text(
         &TextQuery {
             pattern: r"(?:static\s+final\s+String|const\s+val)".into(),
@@ -2745,7 +2890,7 @@ fn collect_constants(
         3_000,
     ) {
         for m in found.matches {
-            if !files.contains(&m.location.path) {
+            if seen.insert(m.location.path.clone()) {
                 files.push(m.location.path);
             }
         }
@@ -2759,7 +2904,7 @@ fn collect_constants(
             Some(files.len() as u32),
             Some("正在收集路径常量…"),
         );
-        let Ok(text) = project.read_file(f) else {
+        let Some(text) = memo.read(project, f) else {
             continue;
         };
         out.extend(scan_constants(&text));

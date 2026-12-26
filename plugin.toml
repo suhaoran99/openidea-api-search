@@ -1,6 +1,6 @@
 id = "suhaoran.api-search"
 name = "API Search"
-version = "0.1.0"
+version = "0.1.1"
 description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码（独立快捷键弹窗）。"
 authors = ["suhaoran"]
 license = "MIT"
@@ -10,7 +10,7 @@ wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
 [capabilities]
-required = ["project.read"]
+required = ["project.read", "storage", "editor.read"]
 
 [[contributes.commands]]
 id = "search"
@@ -19,8 +19,8 @@ category = "API Search"
 
 [[contributes.keymaps]]
 command = "search"
-key = "Ctrl+Alt+N"
-mac = "Meta+Alt+N"
+key = "Ctrl+Alt+Slash"
+mac = "Meta+Shift+Slash"
 
 [[contributes.dialogs]]
 id = "search"

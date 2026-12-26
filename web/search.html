@@ -301,8 +301,24 @@ function requestScan() {
   send({ op: "scan" });
 }
 
+let initialQueryApplied = false;
+
+// 弹窗每次打开都是新页面：先拿回插件保存的上一次搜索，回填输入框后再扫描，
+// 结果仍按输入框里的关键字过滤，所以默认展示的就是上一次的搜索。
+function applyInitialQuery(lastQuery) {
+  if (initialQueryApplied) return;
+  initialQueryApplied = true;
+  if (lastQuery) {
+    input.value = lastQuery;
+    // 全选：直接输入就替换旧关键字，方向键/尾字可继续编辑
+    input.select();
+  }
+  requestScan();
+}
+
 input.addEventListener("input", () => {
   state.selected = 0;
+  send({ op: "remember", query: input.value.trim() });
   refresh();
 });
 
@@ -330,7 +346,9 @@ if (window.openidea && window.openidea.onMessage) {
   window.openidea.onMessage(text => {
     let message;
     try { message = JSON.parse(text); } catch (_) { return; }
-    if (message.type === "results") {
+    if (message.type === "state") {
+      applyInitialQuery(typeof message.lastQuery === "string" ? message.lastQuery : "");
+    } else if (message.type === "results") {
       state.rows = (Array.isArray(message.items) ? message.items : []).map(buildRow);
       state.loaded = true;
       state.error = "";
@@ -346,8 +364,23 @@ if (window.openidea && window.openidea.onMessage) {
   });
 }
 
+// WebView 里 autofocus 不可靠：加载后多次尝试抓焦点，窗口重获焦点时也立即抓回输入框
+for (const delay of [0, 60, 200, 500]) setTimeout(() => input.focus(), delay);
+window.addEventListener("focus", () => input.focus(), true);
+// 焦点不在输入框时敲的可打印字符重定向进去（保留首字符，不然还得点一下才能打字）
+window.addEventListener("keydown", event => {
+  if (document.activeElement === input || event.isComposing) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+  event.preventDefault();
+  input.focus();
+  input.setRangeText(event.key, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, "end");
+  input.dispatchEvent(new Event("input"));
+}, true);
+
 input.focus();
-requestScan();
+send({ op: "state" });
+// 桥不可用（例如本地静态预览）时没有 state 回包，兜底照常扫描
+setTimeout(() => applyInitialQuery(""), 400);
 </script>
 </body>
 </html>

@@ -106,9 +106,10 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-suhaoran-api-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "openidea-plugin",
+ "serde",
  "serde_json",
 ]
 

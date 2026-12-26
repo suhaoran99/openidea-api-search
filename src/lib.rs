@@ -15,6 +15,8 @@ use scan::Api;
 
 /// 弹窗 id，与 plugin.toml 的 `[[contributes.dialogs]]` 对应。
 const DIALOG: &str = "search";
+/// 上一次的搜索关键字，存在插件 storage 里，下次打开弹窗时回填。
+const LAST_QUERY_KEY: &str = "lastQuery";
 /// Controller 文件上限，避免超大仓库一次扫描卡死。
 const MAX_CONTROLLER_FILES: usize = 4_000;
 
@@ -41,6 +43,26 @@ impl ApiSearch {
                     Ok(())
                 }
             },
+            "state" => {
+                let last = host::storage::get(LAST_QUERY_KEY)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let payload = serde_json::json!({
+                    "type": "state",
+                    "lastQuery": last,
+                });
+                let _ = host::post_view_message(DIALOG, &payload.to_string());
+                Ok(())
+            }
+            "remember" => {
+                if let Some(query) = request.get("query").and_then(|v| v.as_str()) {
+                    // 超长输入没有检索意义，但没必要让它撑爆 storage
+                    let query: String = query.trim().chars().take(200).collect();
+                    let _ = host::storage::set(LAST_QUERY_KEY, &query);
+                }
+                Ok(())
+            }
             "open" => {
                 let file = request
                     .get("file")
@@ -72,6 +94,7 @@ impl ApiSearch {
         Ok(serde_json::json!({
             "type": "results",
             "items": items,
+            "cached": out.cached,
         })
         .to_string())
     }
@@ -248,5 +271,90 @@ public class UserController {
             item["path"] == "/api/user/{id}"
                 && item["summary"].as_str().unwrap_or("").contains("查询用户详情")
         }));
+    }
+
+    #[test]
+    fn scan_cache_hits_then_invalidates_on_generation_or_dirty_editor() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.add_file(
+            "src/UserController.java",
+            r#"
+package com.acme;
+@RestController
+@RequestMapping("/api/user")
+public class UserController {
+    /** 查询用户详情 */
+    @GetMapping("/{id}")
+    public String get() { return ""; }
+}
+"#,
+        );
+        let ctx = host.invocation();
+
+        let first = scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("first scan");
+        assert!(!first.cached, "首次扫描不能来自缓存");
+        assert!(first.apis.iter().any(|a| a.path == "/api/user/{id}"));
+
+        let second = scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("cached scan");
+        assert!(second.cached, "generation 未变应命中缓存");
+        assert_eq!(second.apis.len(), first.apis.len());
+        assert_eq!(second.classes.len(), first.classes.len());
+
+        // 磁盘文件变化：generation 递增 → 旧缓存失效
+        host.bump_project_generation("/project");
+        let third =
+            scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("after bump");
+        assert!(!third.cached, "generation 变化后必须重扫");
+        assert!(scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES)
+            .expect("cached again")
+            .cached);
+
+        // 编辑器里有未保存修改（不提升 generation）→ 不走缓存
+        host.open_editor("src/UserController.java", "java", "x", &[]);
+        host.type_in_editor(" ");
+        let dirty =
+            scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("dirty scan");
+        assert!(!dirty.cached, "存在脏的 Java 编辑器时不能走缓存");
+    }
+
+    #[test]
+    fn dialog_remembers_last_query_across_opens() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = ApiSearch;
+        let ctx = host.invocation();
+        let last_state = || {
+            let messages = host.view_messages();
+            let (_, text) = messages
+                .iter()
+                .rev()
+                .find(|(view, _)| view == DIALOG)
+                .expect("dialog reply");
+            let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(payload["type"], "state");
+            payload["lastQuery"].as_str().unwrap_or("").to_string()
+        };
+
+        // 第一次打开：还没有上次搜索
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state reply");
+        assert_eq!(last_state(), "");
+
+        plugin
+            .handle_dialog_message(r#"{"op":"remember","query":"  订单  "}"#, &ctx)
+            .expect("remember query");
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state reply after remember");
+        assert_eq!(last_state(), "订单");
+
+        // 清空搜索框也算一次「上一次搜索」
+        plugin
+            .handle_dialog_message(r#"{"op":"remember","query":""}"#, &ctx)
+            .expect("remember empty");
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state reply after clear");
+        assert_eq!(last_state(), "");
     }
 }
