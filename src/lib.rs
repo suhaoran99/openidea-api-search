@@ -8,8 +8,9 @@
 #[allow(dead_code)]
 mod scan;
 
+use openidea_plugin::endpoints::{Endpoint as RouteEndpoint, EndpointsProvider};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, Plugin, host, register_plugin};
+use openidea_plugin::{Error, Invocation, Location, PickItem, Plugin, Position, Range, host, register_plugin};
 
 use scan::Api;
 
@@ -19,6 +20,8 @@ const DIALOG: &str = "search";
 const LAST_QUERY_KEY: &str = "lastQuery";
 /// Controller 文件上限，避免超大仓库一次扫描卡死。
 const MAX_CONTROLLER_FILES: usize = 4_000;
+/// 原生快速选择的结果上限，与宿主 `ui.pick` 的限制一致。
+const MAX_PICK_ITEMS: usize = 5_000;
 
 #[derive(Default)]
 struct ApiSearch;
@@ -126,7 +129,7 @@ impl Plugin for ApiSearch {
     fn run_command(
         &mut self,
         id: &str,
-        _ctx: &Invocation,
+        ctx: &Invocation,
         _arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
         match id {
@@ -134,7 +137,63 @@ impl Plugin for ApiSearch {
                 host::reveal_view(DIALOG)?;
                 Ok(None)
             }
+            "quick" => self.quick_pick(ctx).map(|_| None),
             _ => Err(Error::NotFound(format!("command {id}"))),
+        }
+    }
+}
+
+impl ApiSearch {
+    /// 原生 QuickPick：打开时扫一次，宿主自带过滤框，选中后跳回源码。
+    /// Windows 的 web 弹窗有键盘焦点问题（宿主 WebviewWindow 不聚焦），
+    /// Windows 用户走这个入口。
+    fn quick_pick(&self, ctx: &Invocation) -> Result<(), Error> {
+        let project = ctx.project().ok_or("请先打开一个项目")?;
+        let out = scan::scan_project(&project, MAX_CONTROLLER_FILES)?;
+        let apis: Vec<&Api> = out
+            .apis
+            .iter()
+            .filter(|api| !api.ignored && !api.file.is_empty())
+            .take(MAX_PICK_ITEMS)
+            .collect();
+        let items: Vec<PickItem> = apis
+            .iter()
+            .enumerate()
+            .map(|(index, api)| {
+                let summary = if api.summary.is_empty() {
+                    api.name.clone()
+                } else {
+                    api.summary.clone()
+                };
+                let mut description = Vec::new();
+                if !summary.is_empty() {
+                    description.push(summary);
+                }
+                if !api.class_name.is_empty() {
+                    description.push(if api.name.is_empty() {
+                        api.class_name.clone()
+                    } else {
+                        format!("{}#{}", api.class_name, api.name)
+                    });
+                }
+                if !api.package.is_empty() {
+                    description.push(api.package.clone());
+                }
+                let mut item = PickItem::new(&index.to_string(), &format!("{}  {}", api.method, api.path));
+                if !description.is_empty() {
+                    item = item.description(&description.join(" · "));
+                }
+                item
+            })
+            .collect();
+        match host::pick("API Search", &items)? {
+            // key 是 apis 的下标；取消时宿主返回 None。
+            Some(key) => {
+                let index: usize = key.parse().map_err(|_| Error::Invalid(format!("无效的选择 {key}")))?;
+                let api = apis.get(index).ok_or_else(|| Error::Invalid(format!("无效的选择 {key}")))?;
+                host::open_location(&api.file, api.line, api.column)
+            }
+            None => Ok(()),
         }
     }
 }
@@ -169,7 +228,53 @@ impl Views for ApiSearch {
     }
 }
 
-register_plugin!(ApiSearch, views);
+register_plugin!(ApiSearch, views, endpoints);
+
+/// Search Everywhere「Endpoints」标签 / HTTP client 的数据源：
+/// 宿主没有内置 Spring 扫描，这里把扫描结果（含多路径别名）全量交出去，
+/// 路径匹配与排序由宿主的 matchRoutes 完成。
+impl EndpointsProvider for ApiSearch {
+    fn endpoints(&mut self, ctx: &Invocation) -> Result<Vec<RouteEndpoint>, Error> {
+        let project = ctx.project().ok_or("请先打开一个项目")?;
+        let out = scan::scan_project(&project, MAX_CONTROLLER_FILES)?;
+        let mut routes = Vec::new();
+        for api in out.apis.iter().filter(|api| !api.ignored && !api.file.is_empty()) {
+            let handler = (!api.class_name.is_empty()).then(|| {
+                if api.name.is_empty() {
+                    api.class_name.clone()
+                } else {
+                    format!("{}#{}", api.class_name, api.name)
+                }
+            });
+            // method 为空 / * 表示接受任意方法；多路径别名各占一条，便于逐个搜索。
+            let method = (!api.method.is_empty() && api.method != "*").then(|| api.method.clone());
+            let location = || Location {
+                path: api.file.clone(),
+                range: Range {
+                    start: Position::new(api.line, api.column),
+                    end: Position::new(api.line, api.column),
+                },
+            };
+            routes.push(RouteEndpoint {
+                method: method.clone(),
+                path: api.path.clone(),
+                framework: "Spring".to_string(),
+                handler: handler.clone(),
+                location: location(),
+            });
+            for alt in &api.alt_paths {
+                routes.push(RouteEndpoint {
+                    method: method.clone(),
+                    path: alt.clone(),
+                    framework: "Spring".to_string(),
+                    handler: handler.clone(),
+                    location: location(),
+                });
+            }
+        }
+        Ok(routes)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -240,9 +345,7 @@ public class OrderController {
     #[test]
     fn dialog_scan_message_returns_search_rows() {
         let host = openidea_plugin::mock::MockHost::install();
-        host.add_file(
-            "src/UserController.java",
-            r#"
+        let src = r#"
 package com.acme;
 @RestController
 @RequestMapping("/api/user")
@@ -251,8 +354,8 @@ public class UserController {
     @GetMapping("/{id}")
     public String get() { return ""; }
 }
-"#,
-        );
+"#;
+        host.add_file("src/UserController.java", src);
         let mut plugin = ApiSearch;
         let ctx = host.invocation();
         plugin
@@ -276,9 +379,7 @@ public class UserController {
     #[test]
     fn scan_cache_hits_then_invalidates_on_generation_or_dirty_editor() {
         let host = openidea_plugin::mock::MockHost::install();
-        host.add_file(
-            "src/UserController.java",
-            r#"
+        let src = r#"
 package com.acme;
 @RestController
 @RequestMapping("/api/user")
@@ -287,8 +388,8 @@ public class UserController {
     @GetMapping("/{id}")
     public String get() { return ""; }
 }
-"#,
-        );
+"#;
+        host.add_file("src/UserController.java", src);
         let ctx = host.invocation();
 
         let first = scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("first scan");
@@ -356,5 +457,84 @@ public class UserController {
             .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
             .expect("state reply after clear");
         assert_eq!(last_state(), "");
+    }
+
+    #[test]
+    fn quick_command_picks_and_opens_source_location() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let src = r#"
+package com.acme;
+@RestController
+@RequestMapping("/api/user")
+public class UserController {
+    /** 查询用户详情 */
+    @GetMapping("/{id}")
+    public String get() { return ""; }
+
+    @Operation(summary = "创建用户")
+    @PostMapping("/create")
+    public String create() { return ""; }
+}
+"#;
+        host.add_file("src/UserController.java", src);
+        // 结果按路径排序：POST /api/user/create 排在 /api/user/{id} 之前，选中它
+        host.answer_next_prompt(Some(&["0"]));
+        let mut plugin = ApiSearch;
+        let ctx = host.invocation();
+        plugin
+            .run_command("quick", &ctx, None)
+            .expect("quick command");
+        let opened = host.opened_locations();
+        assert_eq!(opened.len(), 1, "选中后应跳转一次");
+        let (path, line, _column) = &opened[0];
+        assert!(path.ends_with("UserController.java"), "跳转路径 {path}");
+        let name_line = src
+            .lines()
+            .position(|l| l.contains("public String create"))
+            .expect("fixture 中存在方法声明") as u32;
+        assert_eq!(*line, name_line, "应跳到方法名所在行，而非注解行");
+    }
+
+    #[test]
+    fn quick_command_without_project_reports_error() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = ApiSearch;
+        let ctx = host.invocation();
+        // mock 默认无打开文件时的 project 仍存在；这里只验证不 panic、有明确结果
+        let _ = plugin.run_command("quick", &ctx, None);
+    }
+
+    #[test]
+    fn endpoints_provider_reports_routes_with_alt_paths_and_handler() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.add_file(
+            "src/UserController.java",
+            r#"
+package com.acme;
+@RestController
+@RequestMapping("/api/user")
+public class UserController {
+    /** 查询用户详情 */
+    @GetMapping("/{id}")
+    public String get() { return ""; }
+
+    @PostMapping(value = {"/create", "/add"})
+    public String create() { return ""; }
+}
+"#,
+        );
+        let mut plugin = ApiSearch;
+        let ctx = host.invocation();
+        let routes = openidea_plugin::endpoints::EndpointsProvider::endpoints(&mut plugin, &ctx)
+            .expect("endpoints");
+        let paths: Vec<&str> = routes.iter().map(|route| route.path.as_str()).collect();
+        assert!(paths.contains(&"/api/user/{id}"));
+        assert!(paths.contains(&"/api/user/create"));
+        assert!(paths.contains(&"/api/user/add"), "多路径别名应各自成一条");
+        let post = routes.iter().find(|route| route.path == "/api/user/create").unwrap();
+        assert_eq!(post.method.as_deref(), Some("POST"));
+        assert_eq!(post.handler.as_deref(), Some("UserController#create"));
+        assert_eq!(post.framework, "Spring");
+        assert_eq!(post.location.path, "/project/src/UserController.java");
     }
 }

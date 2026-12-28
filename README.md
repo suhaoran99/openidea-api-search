@@ -6,7 +6,10 @@
 
 ## 功能
 
-- **独立快捷键弹窗**：默认 `Cmd+Shift+/`（macOS，`Meta+Shift+Slash`），Windows/Linux 为 `Ctrl+Alt+/`，可在 **Settings › Keymap** 中修改
+- **双入口**：
+  - **搜索弹窗**：`⌘⌃/`（macOS）/ `Ctrl + Alt + J`（Windows 备用），完整路径 / 片段 / 中文注释即时搜索，Enter 跳转
+  - **快速选择**：`Ctrl + Alt + /`（Windows / Linux 主入口），IDE 原生 QuickPick，打开即列全量接口，输入即过滤
+- **Search Everywhere › Endpoints 标签**：接口同时接入 IDE 全局搜索的 Endpoints 标签，双击 `Shift` 切到该标签按路径 / Handler 过滤，Enter 跳转
 - **按接口完整路径搜索**：类级 `@RequestMapping` + 方法级 `@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` / `@PatchMapping` / `@RequestMapping` 拼接后的完整路径，支持一个方法声明多个路径
 - **按中文注释搜索**：
   - 方法 Javadoc：`/** 查询用户详情 */`

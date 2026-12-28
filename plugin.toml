@@ -1,7 +1,7 @@
 id = "suhaoran.api-search"
 name = "API Search"
-version = "0.1.2"
-description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码（独立快捷键弹窗）。"
+version = "0.1.3"
+description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码。macOS 弹窗搜索，Windows 原生 QuickPick，键盘直达。"
 description-file = "docs/overview.md"
 authors = ["suhaoran"]
 license = "MIT"
@@ -18,19 +18,37 @@ id = "search"
 title = "API Search: 搜索接口"
 category = "API Search"
 
-[[contributes.keymaps]]
-command = "search"
-key = "Ctrl+Alt+Slash"
-mac = "Meta+Shift+Slash"
+[[contributes.commands]]
+id = "quick"
+title = "API Search 快速: 原生快速选择"
+category = "API Search"
 
 [[contributes.dialogs]]
 id = "search"
 title = "API Search"
 web = "web/search.html"
-width = 820
-height = 520
+width = 920
+height = 640
 popup = true
+
+# Search Everywhere「Endpoints」标签与 HTTP client 的接口来源；
+# 匹配的文件变化时宿主会重新调用 endpoints（插件内部另有扫描缓存）。
+[[contributes.endpoints]]
+files = ["**/*.java", "**/*.kt", "**/*.scala", "**/*.groovy"]
+
+[[contributes.keymaps]]
+command = "search"
+key = "Ctrl+Alt+J"
+mac = "Meta+Ctrl+Slash"
+
+[[contributes.keymaps]]
+command = "quick"
+key = "Ctrl+Alt+Slash"
 
 [[contributes.menus]]
 menu = "tools"
 command = "search"
+
+[[contributes.menus]]
+menu = "tools"
+command = "quick"

@@ -1125,8 +1125,8 @@ impl Src {
                 let mapped = mapped_annotations(&pending, mappings);
                 if let Some((http, _sub_path)) = mapping_of(&mapped, &constants) {
                     let doc = self.doc_before(pending.first().map(|a| a.start).unwrap_or(i));
-                    let (line, column) =
-                        self.line_col(pending.first().map(|a| a.start).unwrap_or(i));
+                    // 跳转定位到方法名（而非 @XxxMapping 注解行）
+                    let (line, column) = self.line_col(name_start);
                     let return_type = if self.kotlin {
                         self.kotlin_return_type(close + 1, body_end)
                     } else {

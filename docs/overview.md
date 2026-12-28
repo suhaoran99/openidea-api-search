@@ -24,13 +24,21 @@ API Search 把当前项目里的接口路径、注释摘要、Controller / 方�
 ## 怎么用
 
 1. 在 OpenIDEA 打开包含 Spring Controller 的项目
-2. 按 `Cmd + Shift + /`（macOS）或 `Ctrl + Alt + /`（Windows / Linux）打开搜索弹窗
-3. 输入完整路径、路径片段或中文注释
-4. 用 `↑` / `↓` 选择结果，按 `Enter` 或点击结果跳到 Controller 方法声明
+2. 选择一个入口：
+   - **搜索弹窗**：`⌘⌃/`（macOS）或 Tools 菜单 → `API Search: 搜索接口`。即时弹窗里输入完整路径、路径片段或中文注释，命中关键字高亮，`↑` / `↓` 选择，`Enter` 跳到 Controller 方法声明
+   - **快速选择**（推荐 Windows 用户）：`Ctrl + Alt + /`（Windows / Linux）或 Tools 菜单 → `API Search 快速: 原生快速选择`。IDE 原生 QuickPick，打开即列出全部接口，直接输入即可过滤（模糊匹配），`Enter` 跳转
 
-快捷键可以在 **Settings › Keymap** 中修改，命令名是 `API Search: 搜索接口`。
+两个入口共用同一套扫描结果，数据一致。Windows 上弹窗（WebviewWindow）存在宿主键盘焦点问题，弹出后可能无法直接输入，请优先使用「快速选择」入口。
+
+快捷键可以在 **Settings › Keymap** 中修改，命令名分别是 `API Search: 搜索接口` 与 `API Search 快速: 原生快速选择`。若你的键位方案把默认键占用了（如 macOS Visual Studio 方案占用 `⌘⌃/`），插件默认绑定会让位，在 Keymap 里手动绑定即可。
 
 弹窗支持中文输入法组合输入，不会在选词时误触发 Enter 或方向键；按 `Esc` 或点击弹窗外部关闭。
+
+## Search Everywhere 的「Endpoints」标签
+
+插件同时把扫描到的全部接口接入 IDE 的 **Search Everywhere › Endpoints** 标签（以及 HTTP client 的接口补全）：双击 `Shift` 搜索时切到 Endpoints 标签即可按路径、Handler（如 `UserController#get`）过滤，`Enter` 跳到声明处。路径匹配与排序由 IDE 完成，支持输入方法前缀（如 `POST /api/user`）按 HTTP 方法过滤。
+
+Java / Kotlin 的 Spring 接口此前不在该标签中（IDE 内置仅覆盖其他语言框架），本插件补齐了这一数据源；文件变化时 IDE 会自动重新拉取。
 
 ## 轻量、权限少
 

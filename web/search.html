@@ -32,40 +32,45 @@
 
   .list { flex: 1; overflow: auto; padding: 2px 0 8px; }
   .row {
-    display: flex; align-items: flex-start; gap: 8px;
-    padding: 6px 12px; cursor: pointer;
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 12px; cursor: pointer;
   }
   .row.sel { background: var(--openidea-bg-selected, #2e436e); }
   .row:hover { background: var(--openidea-bg-hover, #2a2c30); }
   .row.sel:hover { background: var(--openidea-bg-selected, #2e436e); }
 
-  .m {
-    flex: none; width: 48px; margin-top: 1px; text-align: right;
-    font: 700 10px/1.6 var(--openidea-font-mono, ui-monospace, monospace);
-    white-space: nowrap;
+  /* 请求方式徽标：胶囊底 + 全称，配色沿用常见 API 工具的直觉 */
+  .badge {
+    flex: none; min-width: 42px; padding: 0 7px; height: 18px;
+    border-radius: 9px;
+    font: 700 9.5px/18px var(--openidea-font-mono, ui-monospace, monospace);
+    text-align: center; color: #fff; user-select: none;
   }
-  .m-GET { color: var(--openidea-success, #3fb950); }
-  .m-POST { color: var(--openidea-info, #4a9eff); }
-  .m-PUT { color: var(--openidea-warning, #d29922); }
-  .m-DELETE { color: var(--openidea-danger, #f85149); }
-  .m-PATCH { color: #a371f7; }
-  .m-HEAD, .m-OPTIONS, .m-ANY { color: var(--openidea-fg-muted, #9da0a8); }
+  .b-GET { background: var(--openidea-success, #3fb950); }
+  .b-POST { background: var(--openidea-warning, #d7870f); }
+  .b-PUT { background: var(--openidea-info, #4a9eff); }
+  .b-DELETE { background: var(--openidea-danger, #f85149); }
+  .b-PATCH { background: #a371f7; }
+  .b-HEAD, .b-OPTIONS, .b-ANY { background: var(--openidea-fg-muted, #9da0a8); }
 
-  .main { flex: 1; min-width: 0; }
+  /* 单行：路径#注释（Controller#方法），超出省略 */
+  .line {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .p {
     font-family: var(--openidea-font-mono, ui-monospace, monospace);
-    word-break: break-all; color: var(--openidea-fg, #d4d4d4);
+    color: var(--openidea-fg, #d4d4d4);
   }
-  .sub {
-    display: flex; align-items: baseline; gap: 8px; min-width: 0;
-    margin-top: 1px; font-size: 11.5px; color: var(--openidea-fg-muted, #9da0a8);
+  .cmt { color: var(--openidea-fg, #d4d4d4); }
+  .loc {
+    margin-left: 6px;
+    color: var(--openidea-fg-muted, #9da0a8);
   }
-  .c { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .h { flex: none; margin-left: auto; }
 
   mark {
-    color: inherit; border-radius: 2px;
-    background: color-mix(in srgb, var(--openidea-accent, #3574f0) 34%, transparent);
+    color: #1b1b1b; font-weight: 600; border-radius: 2px;
+    background: var(--openidea-warning, #d7870f);
   }
   .empty {
     padding: 36px 16px; text-align: center; color: var(--openidea-fg-muted, #9da0a8);
@@ -122,7 +127,21 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function highlight(text, terms) {
+// 驼峰模糊匹配：term 逐字符按顺序命中（如 invokewoff → invokeDidiWriteOff），
+// 返回命中的下标集合；与 IDE 全局搜索的 camelHumps 行为一致。
+function subsequenceHits(lower, term) {
+  const hits = [];
+  let from = 0;
+  for (const ch of term) {
+    const at = lower.indexOf(ch, from);
+    if (at < 0) return null;
+    hits.push(at);
+    from = at + 1;
+  }
+  return hits;
+}
+
+function highlight(text, terms, hitSet) {
   const raw = String(text ?? "");
   if (!terms.length) return escapeHtml(raw);
   const lower = raw.toLowerCase();
@@ -136,6 +155,7 @@ function highlight(text, terms) {
       from = at + term.length;
     }
   }
+  if (hitSet) for (const i of hitSet) ranges.push([i, i + 1]);
   if (!ranges.length) return escapeHtml(raw);
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   const merged = [];
@@ -193,26 +213,37 @@ function buildRow(item) {
   };
 }
 
+// 返回 { s: 分数(小者优先), pathHits: 路径高亮下标 }，不匹配返回 null。
 function score(row, query, terms) {
-  if (!terms.every(term => row.hay.includes(term))) return -1;
-  if (!query) return 5;
-  const p = row.pathLower;
-  const c = (row.summary + "\n" + row.description).toLowerCase();
-  if (p === query) return 0;
-  if (p.startsWith(query)) return 1;
-  if (p.includes(query)) return 2;
-  if (c.includes(query)) return 3;
-  if ((row.controller + " " + row.name).toLowerCase().includes(query)) return 4;
-  return 5;
+  const pathHits = new Set();
+  if (terms.every(term => row.hay.includes(term))) {
+    if (!query) return { s: 5, pathHits };
+    const p = row.pathLower;
+    const c = (row.summary + "\n" + row.description).toLowerCase();
+    if (p === query) return { s: 0, pathHits };
+    if (p.startsWith(query)) return { s: 1, pathHits };
+    if (p.includes(query)) return { s: 2, pathHits };
+    if (c.includes(query)) return { s: 3, pathHits };
+    if ((row.controller + " " + row.name).toLowerCase().includes(query)) return { s: 4, pathHits };
+    return { s: 5, pathHits };
+  }
+  // 子串不中：逐词对路径做驼峰模糊（子序列）回退，全部命中才算匹配，排最后。
+  for (const term of terms) {
+    const hits = subsequenceHits(row.pathLower, term);
+    if (!hits) return null;
+    for (const i of hits) pathHits.add(i);
+  }
+  return { s: 6, pathHits };
 }
+
 
 function refresh() {
   const query = input.value.trim().toLowerCase();
   const terms = query.split(/\s+/).filter(Boolean);
   state.visible = [];
   for (const row of state.rows) {
-    const s = score(row, query, terms);
-    if (s >= 0) state.visible.push({ row, s });
+    const matched = score(row, query, terms);
+    if (matched) state.visible.push({ row, s: matched.s, pathHits: matched.pathHits });
   }
   state.visible.sort((a, b) => (a.s - b.s) || a.row.path.localeCompare(b.row.path));
   if (state.selected >= state.visible.length) state.selected = 0;
@@ -252,13 +283,11 @@ function render(terms) {
     html +=
       '<div class="row' + (index === state.selected ? " sel" : "") + '" data-i="' + index +
       '" title="' + escapeHtml(row.file + ":" + (row.line + 1)) + '">' +
-        '<span class="m m-' + escapeHtml(row.method) + '">' + escapeHtml(row.method) + "</span>" +
-        '<div class="main">' +
-          '<div class="p">' + highlight(row.path, terms) + "</div>" +
-          '<div class="sub">' +
-            '<span class="c">' + (comment ? highlight(comment, terms) : "") + "</span>" +
-            '<span class="h">' + highlight(ctrl, terms) + "</span>" +
-          "</div>" +
+          '<span class="badge b-' + escapeHtml(row.method) + '">' + escapeHtml(row.method) + "</span>" +
+          '<div class="line">' +
+          '<span class="p">' + highlight(row.path, terms, entry.pathHits) + "</span>" +
+          (comment ? '<span class="cmt">#' + highlight(comment, terms) + "</span>" : "") +
+          (ctrl ? '<span class="loc">（' + highlight(ctrl, terms) + "）</span>" : "") +
         "</div>" +
       "</div>";
   });
