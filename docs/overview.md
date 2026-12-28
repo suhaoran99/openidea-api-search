@@ -34,9 +34,6 @@ API Search 把当前项目里的接口路径、注释摘要、Controller / 方�
 
 弹窗支持中文输入法组合输入，不会在选词时误触发 Enter 或方向键；按 `Esc` 或点击弹窗外部关闭。
 
-## Search Everywhere 的「Endpoints」标签
-
-插件同时把扫描到的全部接口接入 IDE 的 **Search Everywhere › Endpoints** 标签（以及 HTTP client 的接口补全）：双击 `Shift` 搜索时切到 Endpoints 标签即可按路径、Handler（如 `UserController#get`）过滤，`Enter` 跳到声明处。路径匹配与排序由 IDE 完成，支持输入方法前缀（如 `POST /api/user`）按 HTTP 方法过滤。
 
 Java / Kotlin 的 Spring 接口此前不在该标签中（IDE 内置仅覆盖其他语言框架），本插件补齐了这一数据源；文件变化时 IDE 会自动重新拉取。
 

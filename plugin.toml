@@ -31,11 +31,6 @@ width = 920
 height = 640
 popup = true
 
-# Search Everywhere「Endpoints」标签与 HTTP client 的接口来源；
-# 匹配的文件变化时宿主会重新调用 endpoints（插件内部另有扫描缓存）。
-[[contributes.endpoints]]
-files = ["**/*.java", "**/*.kt", "**/*.scala", "**/*.groovy"]
-
 [[contributes.keymaps]]
 command = "search"
 key = "Ctrl+Alt+J"

@@ -8,9 +8,8 @@
 #[allow(dead_code)]
 mod scan;
 
-use openidea_plugin::endpoints::{Endpoint as RouteEndpoint, EndpointsProvider};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, Location, PickItem, Plugin, Position, Range, host, register_plugin};
+use openidea_plugin::{Error, Invocation, PickItem, Plugin, host, register_plugin};
 
 use scan::Api;
 
@@ -228,53 +227,7 @@ impl Views for ApiSearch {
     }
 }
 
-register_plugin!(ApiSearch, views, endpoints);
-
-/// Search Everywhere「Endpoints」标签 / HTTP client 的数据源：
-/// 宿主没有内置 Spring 扫描，这里把扫描结果（含多路径别名）全量交出去，
-/// 路径匹配与排序由宿主的 matchRoutes 完成。
-impl EndpointsProvider for ApiSearch {
-    fn endpoints(&mut self, ctx: &Invocation) -> Result<Vec<RouteEndpoint>, Error> {
-        let project = ctx.project().ok_or("请先打开一个项目")?;
-        let out = scan::scan_project(&project, MAX_CONTROLLER_FILES)?;
-        let mut routes = Vec::new();
-        for api in out.apis.iter().filter(|api| !api.ignored && !api.file.is_empty()) {
-            let handler = (!api.class_name.is_empty()).then(|| {
-                if api.name.is_empty() {
-                    api.class_name.clone()
-                } else {
-                    format!("{}#{}", api.class_name, api.name)
-                }
-            });
-            // method 为空 / * 表示接受任意方法；多路径别名各占一条，便于逐个搜索。
-            let method = (!api.method.is_empty() && api.method != "*").then(|| api.method.clone());
-            let location = || Location {
-                path: api.file.clone(),
-                range: Range {
-                    start: Position::new(api.line, api.column),
-                    end: Position::new(api.line, api.column),
-                },
-            };
-            routes.push(RouteEndpoint {
-                method: method.clone(),
-                path: api.path.clone(),
-                framework: "Spring".to_string(),
-                handler: handler.clone(),
-                location: location(),
-            });
-            for alt in &api.alt_paths {
-                routes.push(RouteEndpoint {
-                    method: method.clone(),
-                    path: alt.clone(),
-                    framework: "Spring".to_string(),
-                    handler: handler.clone(),
-                    location: location(),
-                });
-            }
-        }
-        Ok(routes)
-    }
-}
+register_plugin!(ApiSearch, views);
 
 #[cfg(test)]
 mod tests {
@@ -504,37 +457,4 @@ public class UserController {
         let _ = plugin.run_command("quick", &ctx, None);
     }
 
-    #[test]
-    fn endpoints_provider_reports_routes_with_alt_paths_and_handler() {
-        let host = openidea_plugin::mock::MockHost::install();
-        host.add_file(
-            "src/UserController.java",
-            r#"
-package com.acme;
-@RestController
-@RequestMapping("/api/user")
-public class UserController {
-    /** 查询用户详情 */
-    @GetMapping("/{id}")
-    public String get() { return ""; }
-
-    @PostMapping(value = {"/create", "/add"})
-    public String create() { return ""; }
-}
-"#,
-        );
-        let mut plugin = ApiSearch;
-        let ctx = host.invocation();
-        let routes = openidea_plugin::endpoints::EndpointsProvider::endpoints(&mut plugin, &ctx)
-            .expect("endpoints");
-        let paths: Vec<&str> = routes.iter().map(|route| route.path.as_str()).collect();
-        assert!(paths.contains(&"/api/user/{id}"));
-        assert!(paths.contains(&"/api/user/create"));
-        assert!(paths.contains(&"/api/user/add"), "多路径别名应各自成一条");
-        let post = routes.iter().find(|route| route.path == "/api/user/create").unwrap();
-        assert_eq!(post.method.as_deref(), Some("POST"));
-        assert_eq!(post.handler.as_deref(), Some("UserController#create"));
-        assert_eq!(post.framework, "Spring");
-        assert_eq!(post.location.path, "/project/src/UserController.java");
-    }
 }
