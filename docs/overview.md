@@ -25,12 +25,12 @@ API Search 把当前项目里的接口路径、注释摘要、Controller / 方�
 
 1. 在 OpenIDEA 打开包含 Spring Controller 的项目
 2. 选择一个入口：
-   - **搜索弹窗**：`⌘⌃/`（macOS）或 Tools 菜单 → `API Search: 搜索接口`。即时弹窗里输入完整路径、路径片段或中文注释，命中关键字高亮，`↑` / `↓` 选择，`Enter` 跳到 Controller 方法声明
-   - **快速选择**（推荐 Windows 用户）：`Ctrl + Alt + /`（Windows / Linux）或 Tools 菜单 → `API Search 快速: 原生快速选择`。IDE 原生 QuickPick，打开即列出全部接口，直接输入即可过滤（模糊匹配），`Enter` 跳转
+   - **原生搜索**（默认）：`⌘⌃/`（macOS）或 `Ctrl + Alt + /`（Windows / Linux），或 Tools 菜单 → `API Search: 搜索接口`。IDE 原生单层搜索弹窗，打开即是「列表 + 过滤框」，输入即过滤，`↑` / `↓` 选择，`Enter` 跳到 Controller 方法声明。Windows 上打开即可打字。
+   - **网页搜索**（富样式）：`⌘⌥G`（macOS）或 `Ctrl + Alt + G`（Windows / Linux），或 Tools 菜单 → `API Search (网页): 富样式搜索`。插件自绘的网页弹窗，胶囊徽标、驼峰模糊匹配、命中关键字高亮。Windows 上宿主不给 WebView 键盘焦点，需先点一下输入框。
 
 两个入口共用同一套扫描结果，数据一致。Windows 上弹窗（WebviewWindow）存在宿主键盘焦点问题，弹出后可能无法直接输入，请优先使用「快速选择」入口。
 
-快捷键可以在 **Settings › Keymap** 中修改，命令名分别是 `API Search: 搜索接口` 与 `API Search 快速: 原生快速选择`。若你的键位方案把默认键占用了（如 macOS Visual Studio 方案占用 `⌘⌃/`），插件默认绑定会让位，在 Keymap 里手动绑定即可。
+快捷键可以在 **Settings › Keymap** 中修改，命令名分别是 `API Search: 搜索接口`（原生）与 `API Search (网页): 富样式搜索`（网页）。若你的键位方案把默认键占用了（如 macOS Visual Studio 方案占用 `⌘⌃/`），插件默认绑定会让位，在 Keymap 里手动绑定即可。
 
 弹窗支持中文输入法组合输入，不会在选词时误触发 Enter 或方向键；按 `Esc` 或点击弹窗外部关闭。
 
@@ -56,4 +56,4 @@ API Search 只做接口搜索和源码跳转，不提供 HTTP 调试、接口导
 - 标记了 `@ApiIgnore` / `@Hidden` 的接口不会出现在结果中
 - 扫描上限为 4000 个 Controller 文件
 
-适用于 OpenIDEA 0.1.62+（插件 API 1.25）。
+适用于 OpenIDEA 0.1.63+（插件 API 1.26；原生单层搜索弹窗需要 `ui.pick-search`）。

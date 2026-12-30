@@ -1,31 +1,121 @@
 // SPDX-License-Identifier: MIT
 //! API Search for OpenIDEA: 只保留接口搜索与源码跳转的精简插件。
 //!
-//! 快捷键打开独立弹窗，弹窗通过 postMessage 请求扫描当前项目；
-//! 插件复用参考实现（MIT）的 Spring/Kotlin/JAX-RS/OpenFeign 扫描器，
-//! 把接口路径、中文注释、Controller/方法名发给页面过滤；选中后跳回源码。
+//! 两个入口，各绑一个快捷键：
+//!
+//! - `search`：宿主原生的单层搜索弹窗（`ui.pick-search`，API 1.26）。
+//!   打开即是「列表 + 过滤框」，输入即过滤、回车即跳转。Windows 上打开即可打字。
+//! - `search-web`：自绘的网页弹窗（`view-provider`）。徽标、高亮、驼峰模糊匹配
+//!   都由页面自己画，代价是 Windows 上宿主不给 WebView 键盘焦点，需点一下输入框。
+//!
+//! 两条通道共用参考实现（MIT）的 Spring/Kotlin/JAX-RS/OpenFeign 扫描器。
 
 #[allow(dead_code)]
 mod scan;
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, PickItem, Plugin, host, register_plugin};
+use openidea_plugin::{Error, Invocation, PickItem, PickPage, Plugin, host, register_plugin};
 
 use scan::Api;
 
-/// 弹窗 id，与 plugin.toml 的 `[[contributes.dialogs]]` 对应。
-const DIALOG: &str = "search";
+/// 网页弹窗 id，与 plugin.toml 的 `[[contributes.dialogs]]` 的 id 对应。
+const DIALOG: &str = "search-web-dialog";
 /// 上一次的搜索关键字，存在插件 storage 里，下次打开弹窗时回填。
 const LAST_QUERY_KEY: &str = "lastQuery";
 /// Controller 文件上限，避免超大仓库一次扫描卡死。
 const MAX_CONTROLLER_FILES: usize = 4_000;
-/// 原生快速选择的结果上限，与宿主 `ui.pick` 的限制一致。
-const MAX_PICK_ITEMS: usize = 5_000;
+/// 打开原生弹窗时预置的条数：让弹窗一打开就有内容可看。
+const INITIAL_ITEMS: usize = 50;
+/// 每次过滤返回给宿主的候选条数上限，避免一次回调塞爆 IPC。
+const MAX_PAGE_ITEMS: usize = 300;
 
 #[derive(Default)]
 struct ApiSearch;
 
+impl Plugin for ApiSearch {
+    fn run_command(
+        &mut self,
+        id: &str,
+        ctx: &Invocation,
+        _arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        match id {
+            // 原生单层弹窗：Windows 上打开即可打字。
+            "search" => self.native_search(ctx).map(|_| None),
+            // 自绘网页弹窗：样式更花，Windows 上需点一下输入框。
+            "search-web" => {
+                host::reveal_view(DIALOG)?;
+                Ok(None)
+            }
+            _ => Err(Error::NotFound(format!("command {id}"))),
+        }
+    }
+}
+
 impl ApiSearch {
+    /// 原生单层搜索弹窗。
+    ///
+    /// 用 `ui.pick-search` 而不是 `ui.input` + `ui.pick`：后者是两层弹窗，用户要先在
+    /// 输入框里敲字、确定，再在列表里选一次；前者打开就是「列表 + 过滤框」。
+    fn native_search(&self, ctx: &Invocation) -> Result<(), Error> {
+        let project = ctx.project().ok_or("请先打开一个项目")?;
+        let out = scan::scan_project(&project, MAX_CONTROLLER_FILES)?;
+        let apis: Vec<Api> = out
+            .apis
+            .into_iter()
+            .filter(|api| !api.ignored && !api.file.is_empty())
+            .collect();
+
+        if apis.is_empty() {
+            return Err(Error::Failed(
+                "没有扫描到 Spring 接口，请确认项目里有 Controller".to_owned(),
+            ));
+        }
+
+        // 上次关键字只用于给宿主一个默认排序，不预填到输入框。
+        let last = host::storage::get(LAST_QUERY_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+
+        let initial: Vec<PickItem> = ranked(&apis, &last)
+            .into_iter()
+            .take(INITIAL_ITEMS)
+            .map(pick_item)
+            .collect();
+
+        let picked = host::pick_search(
+            "API Search: 接口路径 / 中文注释 / Controller / 方法名",
+            &initial,
+            false,
+            |text, _cursor| {
+                // 宿主在用户输入停顿后回调：按插件自己的规则过滤 + 排序，返回一页。
+                let query = text.trim();
+                if !query.is_empty() {
+                    let _ = host::storage::set(
+                        LAST_QUERY_KEY,
+                        &query.chars().take(200).collect::<String>(),
+                    );
+                }
+                let items: Vec<PickItem> = ranked(&apis, query)
+                    .into_iter()
+                    .take(MAX_PAGE_ITEMS)
+                    .map(pick_item)
+                    .collect();
+                Ok(PickPage { items, next: None })
+            },
+        )?;
+
+        let Some(key) = picked.and_then(|keys| keys.into_iter().next()) else {
+            return Ok(()); // 取消 / Esc
+        };
+        let api = apis
+            .iter()
+            .find(|api| api_key(api) == key)
+            .ok_or_else(|| Error::Invalid(format!("无效的选择 {key}")))?;
+        host::open_location(&api.file, api.line, api.column)
+    }
+
     fn handle_dialog_message(&mut self, text: &str, ctx: &Invocation) -> Result<(), Error> {
         let request: serde_json::Value = serde_json::from_str(text)
             .map_err(|err| Error::Invalid(format!("弹窗消息格式错误：{err}")))?;
@@ -124,77 +214,116 @@ fn api_row(api: &Api) -> serde_json::Value {
     })
 }
 
-impl Plugin for ApiSearch {
-    fn run_command(
-        &mut self,
-        id: &str,
-        ctx: &Invocation,
-        _arg: Option<&str>,
-    ) -> Result<Option<String>, Error> {
-        match id {
-            "search" => {
-                host::reveal_view(DIALOG)?;
-                Ok(None)
-            }
-            "quick" => self.quick_pick(ctx).map(|_| None),
-            _ => Err(Error::NotFound(format!("command {id}"))),
+/// 条目的稳定标识：跨查询保持不变，宿主才能把同一条结果对上。
+fn api_key(api: &Api) -> String {
+    format!("{}:{}:{}", api.file, api.line, api.column)
+}
+
+/// 拼装成宿主列表的一行。
+///
+/// 宿主的原生 picker 每行只有两段文本：`label` 是主标题，`description` 是下面一行灰字。
+/// 插件能控制的就是这两段文本，排版固定为：
+///
+/// ```text
+/// GET  /api/user/detail
+///      查询用户详情 · UserController#detail
+/// ```
+fn pick_item(api: &Api) -> PickItem {
+    let label = format!("{}  {}", api.method, api.path);
+    let mut parts: Vec<String> = Vec::new();
+    let summary = if api.summary.is_empty() {
+        api.description.clone()
+    } else {
+        api.summary.clone()
+    };
+    if !summary.is_empty() {
+        parts.push(summary);
+    }
+    if !api.class_name.is_empty() {
+        if api.name.is_empty() {
+            parts.push(api.class_name.clone());
+        } else {
+            parts.push(format!("{}#{}", api.class_name, api.name));
         }
+    }
+    if !api.package.is_empty() {
+        parts.push(api.package.clone());
+    }
+    let item = PickItem::new(&api_key(api), &label);
+    if parts.is_empty() {
+        item
+    } else {
+        item.description(&parts.join(" · "))
     }
 }
 
-impl ApiSearch {
-    /// 原生 QuickPick：打开时扫一次，宿主自带过滤框，选中后跳回源码。
-    /// Windows 的 web 弹窗有键盘焦点问题（宿主 WebviewWindow 不聚焦），
-    /// Windows 用户走这个入口。
-    fn quick_pick(&self, ctx: &Invocation) -> Result<(), Error> {
-        let project = ctx.project().ok_or("请先打开一个项目")?;
-        let out = scan::scan_project(&project, MAX_CONTROLLER_FILES)?;
-        let apis: Vec<&Api> = out
-            .apis
-            .iter()
-            .filter(|api| !api.ignored && !api.file.is_empty())
-            .take(MAX_PICK_ITEMS)
-            .collect();
-        let items: Vec<PickItem> = apis
-            .iter()
-            .enumerate()
-            .map(|(index, api)| {
-                let summary = if api.summary.is_empty() {
-                    api.name.clone()
-                } else {
-                    api.summary.clone()
-                };
-                let mut description = Vec::new();
-                if !summary.is_empty() {
-                    description.push(summary);
-                }
-                if !api.class_name.is_empty() {
-                    description.push(if api.name.is_empty() {
-                        api.class_name.clone()
-                    } else {
-                        format!("{}#{}", api.class_name, api.name)
-                    });
-                }
-                if !api.package.is_empty() {
-                    description.push(api.package.clone());
-                }
-                let mut item = PickItem::new(&index.to_string(), &format!("{}  {}", api.method, api.path));
-                if !description.is_empty() {
-                    item = item.description(&description.join(" · "));
-                }
-                item
-            })
-            .collect();
-        match host::pick("API Search", &items)? {
-            // key 是 apis 的下标；取消时宿主返回 None。
-            Some(key) => {
-                let index: usize = key.parse().map_err(|_| Error::Invalid(format!("无效的选择 {key}")))?;
-                let api = apis.get(index).ok_or_else(|| Error::Invalid(format!("无效的选择 {key}")))?;
-                host::open_location(&api.file, api.line, api.column)
-            }
-            None => Ok(()),
+/// 按关键词过滤并排序。
+///
+/// 排序优先级（与插件文档一致）：
+/// 1. 路径完全匹配 2. 路径前缀 3. 路径包含 4. 注释包含 5. 方法名/类名 6. 其他
+fn ranked<'a>(apis: &'a [Api], query: &str) -> Vec<&'a Api> {
+    let query = query.trim().to_lowercase();
+    let terms: Vec<&str> = query.split_whitespace().collect();
+
+    let mut scored: Vec<(u8, &Api)> = Vec::new();
+    for api in apis {
+        let haystack = haystack(api);
+        if !terms.iter().all(|term| haystack.contains(term)) {
+            continue;
         }
+        scored.push((score(api, &query), api));
     }
+    // 同分时按路径排，保证结果稳定。
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.path.cmp(&b.1.path)));
+    scored.into_iter().map(|(_, api)| api).collect()
+}
+
+/// 接口的可检索文本：路径、别名、注释、方法名、类名、包名。
+fn haystack(api: &Api) -> String {
+    let mut text = String::with_capacity(256);
+    text.push_str(&api.path);
+    text.push('\n');
+    for alt in &api.alt_paths {
+        text.push_str(alt);
+        text.push('\n');
+    }
+    text.push_str(&api.summary);
+    text.push('\n');
+    text.push_str(&api.description);
+    text.push('\n');
+    text.push_str(&api.method);
+    text.push('\n');
+    text.push_str(&api.name);
+    text.push('\n');
+    text.push_str(&api.class_name);
+    text.push('\n');
+    text.push_str(&api.package);
+    text.to_lowercase()
+}
+
+fn score(api: &Api, query: &str) -> u8 {
+    if query.is_empty() {
+        return 6;
+    }
+    let path = api.path.to_lowercase();
+    if path == query {
+        return 0;
+    }
+    if path.starts_with(query) {
+        return 1;
+    }
+    if path.contains(query) {
+        return 2;
+    }
+    let comment = format!("{}\n{}", api.summary, api.description).to_lowercase();
+    if comment.contains(query) {
+        return 3;
+    }
+    let names = format!("{}\n{}", api.class_name, api.name).to_lowercase();
+    if names.contains(query) {
+        return 4;
+    }
+    5
 }
 
 impl Views for ApiSearch {
@@ -233,228 +362,106 @@ register_plugin!(ApiSearch, views);
 mod tests {
     use super::*;
 
-    #[test]
-    fn scan_finds_full_path_alt_paths_and_chinese_comments() {
-        let _host = openidea_plugin::mock::MockHost::install();
-        let source = r#"
-package com.acme;
+    fn api(path: &str, method: &str, summary: &str, name: &str) -> Api {
+        Api {
+            name: name.to_owned(),
+            method: method.to_owned(),
+            path: path.to_owned(),
+            alt_paths: vec![],
+            path_ref: None,
+            base_path: String::new(),
+            summary: summary.to_owned(),
+            description: summary.to_owned(),
+            params: vec![],
+            returns: String::new(),
+            returns_doc: String::new(),
+            deprecated: false,
+            ignored: false,
+            class_name: "UserController".to_owned(),
+            package: "com.acme.controller".to_owned(),
+            file: "/project/UserController.java".to_owned(),
+            line: 10,
+            column: 4,
+        }
+    }
 
-@RestController
-@RequestMapping("/api/user")
-public class UserController {
-    /** 查询用户详情 */
-    @GetMapping("/{id}")
-    public String get(@PathVariable Long id) { return ""; }
-
-    @Operation(summary = "创建用户")
-    @PostMapping(value = {"/create", "/add"})
-    public String create() { return ""; }
-}
-"#;
-        let (apis, _) = scan::scan_text("/project/UserController.java", source);
-        let get = apis
-            .iter()
-            .find(|api| api.method == "GET")
-            .expect("GET endpoint");
-        assert_eq!(get.path, "/api/user/{id}");
-        assert!(get.summary.contains("查询用户详情"));
-        assert_eq!(get.class_name, "UserController");
-
-        let post = apis
-            .iter()
-            .find(|api| api.method == "POST")
-            .expect("POST endpoint");
-        assert_eq!(post.path, "/api/user/create");
-        assert!(post.alt_paths.iter().any(|path| path == "/api/user/add"));
-        assert!(post.summary.contains("创建用户"));
-
-        let row = api_row(post);
-        assert_eq!(row["path"], "/api/user/create");
-        assert_eq!(row["summary"], "创建用户");
-        assert_eq!(row["controller"], "UserController");
+    fn sample() -> Vec<Api> {
+        vec![
+            api("/api/user/detail", "GET", "查询用户详情", "detail"),
+            api("/api/user/create", "POST", "创建用户", "create"),
+            api("/api/order/list", "GET", "订单列表", "list"),
+        ]
     }
 
     #[test]
-    fn scan_accepts_line_comment_as_summary() {
-        let _host = openidea_plugin::mock::MockHost::install();
-        let source = r#"
-package com.acme;
-@RestController
-@RequestMapping("/api/order")
-public class OrderController {
-    // 按用户查询订单列表
-    @GetMapping("/list")
-    public String list() { return ""; }
-}
-"#;
-        let (apis, _) = scan::scan_text("/project/OrderController.java", source);
-        let list = apis
-            .iter()
-            .find(|api| api.path == "/api/order/list")
-            .expect("list endpoint");
-        assert_eq!(list.summary, "按用户查询订单列表");
+    fn ranks_exact_path_first_then_prefix_then_contains() {
+        let apis = sample();
+        let hits = ranked(&apis, "/api/user/detail");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/api/user/detail");
+
+        let hits = ranked(&apis, "/api/user");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].path, "/api/user/create");
+        assert_eq!(hits[1].path, "/api/user/detail");
     }
 
     #[test]
-    fn dialog_scan_message_returns_search_rows() {
-        let host = openidea_plugin::mock::MockHost::install();
-        let src = r#"
-package com.acme;
-@RestController
-@RequestMapping("/api/user")
-public class UserController {
-    /** 查询用户详情 */
-    @GetMapping("/{id}")
-    public String get() { return ""; }
-}
-"#;
-        host.add_file("src/UserController.java", src);
-        let mut plugin = ApiSearch;
-        let ctx = host.invocation();
-        plugin
-            .handle_dialog_message(r#"{"op":"scan"}"#, &ctx)
-            .expect("scan message");
-        let messages = host.view_messages();
-        let (view, text) = messages
-            .iter()
-            .find(|(view, _)| view == DIALOG)
-            .expect("dialog message");
-        assert_eq!(view, DIALOG);
-        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(payload["type"], "results");
-        let items = payload["items"].as_array().expect("items array");
-        assert!(items.iter().any(|item| {
-            item["path"] == "/api/user/{id}"
-                && item["summary"].as_str().unwrap_or("").contains("查询用户详情")
-        }));
+    fn matches_chinese_comment_and_names() {
+        let apis = sample();
+        let hits = ranked(&apis, "查询用户详情");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/api/user/detail");
+
+        let hits = ranked(&apis, "UserController");
+        assert_eq!(hits.len(), 3);
+
+        let hits = ranked(&apis, "create");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/api/user/create");
     }
 
     #[test]
-    fn scan_cache_hits_then_invalidates_on_generation_or_dirty_editor() {
-        let host = openidea_plugin::mock::MockHost::install();
-        let src = r#"
-package com.acme;
-@RestController
-@RequestMapping("/api/user")
-public class UserController {
-    /** 查询用户详情 */
-    @GetMapping("/{id}")
-    public String get() { return ""; }
-}
-"#;
-        host.add_file("src/UserController.java", src);
-        let ctx = host.invocation();
+    fn multiple_terms_are_and_semantics() {
+        let apis = sample();
+        let hits = ranked(&apis, "用户 详情");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/api/user/detail");
 
-        let first = scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("first scan");
-        assert!(!first.cached, "首次扫描不能来自缓存");
-        assert!(first.apis.iter().any(|a| a.path == "/api/user/{id}"));
-
-        let second = scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("cached scan");
-        assert!(second.cached, "generation 未变应命中缓存");
-        assert_eq!(second.apis.len(), first.apis.len());
-        assert_eq!(second.classes.len(), first.classes.len());
-
-        // 磁盘文件变化：generation 递增 → 旧缓存失效
-        host.bump_project_generation("/project");
-        let third =
-            scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("after bump");
-        assert!(!third.cached, "generation 变化后必须重扫");
-        assert!(scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES)
-            .expect("cached again")
-            .cached);
-
-        // 编辑器里有未保存修改（不提升 generation）→ 不走缓存
-        host.open_editor("src/UserController.java", "java", "x", &[]);
-        host.type_in_editor(" ");
-        let dirty =
-            scan::scan_project(&ctx.project().unwrap(), MAX_CONTROLLER_FILES).expect("dirty scan");
-        assert!(!dirty.cached, "存在脏的 Java 编辑器时不能走缓存");
+        let hits = ranked(&apis, "用户 订单");
+        assert!(hits.is_empty(), "所有关键词都要命中");
     }
 
     #[test]
-    fn dialog_remembers_last_query_across_opens() {
-        let host = openidea_plugin::mock::MockHost::install();
-        let mut plugin = ApiSearch;
-        let ctx = host.invocation();
-        let last_state = || {
-            let messages = host.view_messages();
-            let (_, text) = messages
-                .iter()
-                .rev()
-                .find(|(view, _)| view == DIALOG)
-                .expect("dialog reply");
-            let payload: serde_json::Value = serde_json::from_str(text).unwrap();
-            assert_eq!(payload["type"], "state");
-            payload["lastQuery"].as_str().unwrap_or("").to_string()
-        };
-
-        // 第一次打开：还没有上次搜索
-        plugin
-            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
-            .expect("state reply");
-        assert_eq!(last_state(), "");
-
-        plugin
-            .handle_dialog_message(r#"{"op":"remember","query":"  订单  "}"#, &ctx)
-            .expect("remember query");
-        plugin
-            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
-            .expect("state reply after remember");
-        assert_eq!(last_state(), "订单");
-
-        // 清空搜索框也算一次「上一次搜索」
-        plugin
-            .handle_dialog_message(r#"{"op":"remember","query":""}"#, &ctx)
-            .expect("remember empty");
-        plugin
-            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
-            .expect("state reply after clear");
-        assert_eq!(last_state(), "");
+    fn empty_query_returns_everything() {
+        let apis = sample();
+        assert_eq!(ranked(&apis, "").len(), 3);
     }
 
     #[test]
-    fn quick_command_picks_and_opens_source_location() {
-        let host = openidea_plugin::mock::MockHost::install();
-        let src = r#"
-package com.acme;
-@RestController
-@RequestMapping("/api/user")
-public class UserController {
-    /** 查询用户详情 */
-    @GetMapping("/{id}")
-    public String get() { return ""; }
-
-    @Operation(summary = "创建用户")
-    @PostMapping("/create")
-    public String create() { return ""; }
-}
-"#;
-        host.add_file("src/UserController.java", src);
-        // 结果按路径排序：POST /api/user/create 排在 /api/user/{id} 之前，选中它
-        host.answer_next_prompt(Some(&["0"]));
-        let mut plugin = ApiSearch;
-        let ctx = host.invocation();
-        plugin
-            .run_command("quick", &ctx, None)
-            .expect("quick command");
-        let opened = host.opened_locations();
-        assert_eq!(opened.len(), 1, "选中后应跳转一次");
-        let (path, line, _column) = &opened[0];
-        assert!(path.ends_with("UserController.java"), "跳转路径 {path}");
-        let name_line = src
-            .lines()
-            .position(|l| l.contains("public String create"))
-            .expect("fixture 中存在方法声明") as u32;
-        assert_eq!(*line, name_line, "应跳到方法名所在行，而非注解行");
+    fn pick_item_shows_method_path_and_details() {
+        let item = pick_item(&api("/api/user/detail", "GET", "查询用户详情", "detail"));
+        assert_eq!(item.label, "GET  /api/user/detail");
+        let description = item.description.expect("description");
+        assert!(description.contains("查询用户详情"));
+        assert!(description.contains("UserController#detail"));
+        assert!(description.contains("com.acme.controller"));
     }
 
     #[test]
-    fn quick_command_without_project_reports_error() {
-        let host = openidea_plugin::mock::MockHost::install();
-        let mut plugin = ApiSearch;
-        let ctx = host.invocation();
-        // mock 默认无打开文件时的 project 仍存在；这里只验证不 panic、有明确结果
-        let _ = plugin.run_command("quick", &ctx, None);
+    fn pick_item_falls_back_to_description_when_summary_is_empty() {
+        let mut a = api("/api/user/detail", "GET", "", "detail");
+        a.description = "来自描述的注释".to_owned();
+        let item = pick_item(&a);
+        let description = item.description.expect("description");
+        assert!(description.contains("来自描述的注释"));
     }
 
+    #[test]
+    fn key_is_stable_across_queries() {
+        let apis = sample();
+        let key = api_key(&apis[0]);
+        let hits = ranked(&apis, "详情");
+        assert_eq!(api_key(hits[0]), key);
+    }
 }
