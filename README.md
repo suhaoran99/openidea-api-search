@@ -17,10 +17,7 @@
   自绘弹窗——胶囊 method 徽标、驼峰模糊匹配、命中词高亮、单行 `路径#注释（Controller#方法）`、
   记住上次关键字、可拖拽调整尺寸并记忆。
   Windows 上宿主 WebView 不自动获取键盘焦点，打开后需先点一下输入框。
-- **移除** Search Everywhere 的「API」分类，只剩上述两个弹窗入口。
 - **最低要求**提升到 OpenIDEA **0.1.63+**（插件 API **1.26**）。
-- **修复快捷键冲突**：`Ctrl+Alt+J` 在 IntelliJ / Eclipse / ReSharper 键位方案里是
-  `code.surroundWithLiveTemplate`，会被宿主静默丢弃，自定义入口改用 `Ctrl+Alt+G`。
 - 插件自定义弹窗不再使用 `popup` 样式（popup 会在 IDE 窗口失焦时自动关闭）。
 
 ## 为什么需要原生搜索入口
