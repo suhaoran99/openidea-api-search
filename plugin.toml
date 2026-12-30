@@ -1,7 +1,7 @@
 id = "suhaoran.api-search"
 name = "API Search"
 version = "0.1.3"
-description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码（原生单层弹窗 / 插件自定义弹窗两种入口）。"
+description = "按接口全路径、中文注释、Controller/方法名快速搜索并跳转到 Spring 接口源码。提供两种搜索方式：原生单层搜索弹窗（打开即可打字）与插件自定义弹窗（富样式）。"
 description-file = "docs/overview.md"
 authors = ["suhaoran"]
 license = "MIT"
