@@ -144,7 +144,6 @@ GET   /api/user/detail
 - 不解析依赖 Jar 中的 DTO，也不展示请求/响应模型（精简版不包含该功能）
 - `@ApiIgnore` / `@Hidden` 标记的接口不会出现在结果中
 - 插件默认键位：`⌘⌃/` / `Ctrl+Alt+/` → `API Search: 搜索接口`（原生），`⌘⌥G` / `Ctrl+Alt+G` → `API Search (自定义): 富样式搜索`（插件自定义）。若 Keymap 中已有同名动作的自定义绑定，会覆盖插件默认值，需在 Keymap 中删除旧绑定，或直接给这两个命令重新绑定
-- 插件默认键位的优先级低于用户 preset：**preset 占用同一个键时，宿主要静默丢弃插件的绑定，不弹冲突提示**，该快捷键就会失效（例如 `Ctrl+Alt+J` 在 IntelliJ / Eclipse / ReSharper 方案里是 `code.surroundWithLiveTemplate`，故自定义通道未用该键）。遇到快捷键无效时，先到 **Settings › Keymap** 搜 `API Search` 确认绑定是否还在，或直接给命令重新绑定
 
 ## 目录结构
 

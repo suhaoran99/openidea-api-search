@@ -43,10 +43,6 @@ mac = "Meta+Ctrl+Slash"
 
 [[contributes.keymaps]]
 command = "search-web"
-# 插件默认键位的优先级低于用户 preset：preset 占用同一个键时，宿主会静默丢弃
-# 插件的绑定（不弹冲突提示），该快捷键就会失效。
-# Ctrl+Alt+J / D 都被 IntelliJ 系方案占用（code.surroundWithLiveTemplate /
-# run.chooseDebugConfig），Ctrl+Alt+G 是所有内置方案里都空闲的键。
 key = "Ctrl+Alt+G"
 mac = "Meta+Alt+G"
 
