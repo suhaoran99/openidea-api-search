@@ -20,6 +20,36 @@
   `code.surroundWithLiveTemplate`，会被宿主静默丢弃，网页入口改用 `Ctrl+Alt+G`。
 - 网页弹窗不再使用 `popup` 样式（popup 会在 IDE 窗口失焦时自动关闭）。
 
+## 为什么需要原生搜索入口
+
+网页弹窗（`[[contributes.dialogs]]` + `web/search.html`）能画出胶囊徽标、命中高亮、单行结果，
+但它在 Windows 上有一个**宿主级**缺陷：**打开后直接打字收不到**，必须先用鼠标点一下输入框。
+
+实测定位（OpenIDEA 0.1.63 / 0.1.64，WebView2）：
+
+- 弹窗打开后立即按键，输入框收不到任何字符；点一下输入框后恢复正常。
+- 在页面里插探针记录：`keydown` 一次都没收到（`keys=[]`）、`document.hasFocus() === false`、
+  从未收到 `focus` 事件 —— 按键**根本没有进入沙箱 iframe 的文档**，不是「input 失焦」。
+- 插件侧的三层兜底（`autofocus` 属性、多次 `input.focus()` 重试、`window` 级 keydown 重定向）
+  全部无效，因为它们的前提都是「按键先到达页面」。
+- 宿主自己的兜底也拦不到：`frame-bridge.js` 中「无焦点时把按键转给 `[autofocus]` 字段」的监听器
+  同样依赖 keydown 到达页面；`WebView.tsx` 里对 iframe 的 `f.focus()` 只聚焦到 iframe 容器，
+  在 WebView2 + `sandbox="allow-scripts"` 的 opaque origin 下并没有把键盘焦点交给内层文档。
+- 因此这不是插件能修的，只能等宿主修；0.1.63 与 0.1.64 的 `WebView.tsx`、`frame-bridge.js`
+  在这一点上没有变化。
+
+为什么不用 `ui.input` + `ui.pick`：那是**两层**弹窗（先在输入框敲字、确定，再在列表里选一次）。
+API 1.26 新增的 `ui.pick-search` 是**宿主原生的单层搜索弹窗**：打开即是「列表 + 过滤框」，
+键盘焦点、IME、上下键、主题都由宿主负责，所以 Windows 上**打开即可打字**。
+这就是原生搜索入口存在的原因。
+
+代价与取舍：
+
+- 原生弹窗的行只有纯文本 `label` + 灰色 `description`，不能自绘胶囊徽标 / 命中高亮；
+  宽度固定 420（宿主写死，插件 API 没有尺寸参数）。
+- 所以保留两个入口：**原生**作为默认入口（Windows 上可用），**网页**保留富样式
+  （macOS 等焦点正常的平台，或想要徽标与高亮时用）。
+
 ## 功能
 
 - **双入口，两个快捷键**：
