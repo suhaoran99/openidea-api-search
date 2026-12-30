@@ -30,10 +30,12 @@ API Search 把当前项目里的接口路径、注释摘要、Controller / 方�
 
 1. 在 OpenIDEA 打开包含 Spring Controller 的项目
 2. 选择一个入口：
-   - **原生搜索**（默认）：`⌘⌃/`（macOS）或 `Ctrl + Alt + /`（Windows / Linux），或 Tools 菜单 → `API Search: 搜索接口`。IDE 原生单层搜索弹窗，打开即是「列表 + 过滤框」，输入即过滤，`↑` / `↓` 选择，`Enter` 跳到 Controller 方法声明。Windows 上打开即可打字。
-   - **插件自定义搜索**（富样式）：`⌘⌥G`（macOS）或 `Ctrl + Alt + G`（Windows / Linux），或 Tools 菜单 → `API Search (自定义): 富样式搜索`。插件自定义的弹窗（自绘），胶囊徽标、驼峰模糊匹配、命中关键字高亮。Windows 上该弹窗有键盘焦点 bug，需先点一下输入框。
+   - **插件自定义搜索**（富样式，默认）：`⌘⌃/`（macOS）或 `Ctrl + Alt + /`（Windows / Linux），或 Tools 菜单 → `API Search (自定义): 富样式搜索`。插件自定义的弹窗（自绘），胶囊徽标、驼峰模糊匹配、命中关键字高亮。
+   - **原生搜索**：`⌘⌥G`（macOS）或 `Ctrl + Alt + G`（Windows / Linux），或 Tools 菜单 → `API Search: 搜索接口`。IDE 原生单层搜索弹窗，打开即是「列表 + 过滤框」，输入即过滤，`↑` / `↓` 选择，`Enter` 跳到 Controller 方法声明。Windows 上打开即可打字。
 
-两个入口共用同一套扫描结果，数据一致。Windows 上插件自定义弹窗有键盘焦点 bug（打开后不能直接打字，要先点一下输入框），为此新增了「原生搜索」入口。
+两个入口共用同一套扫描结果，数据一致。
+
+> ⚠️ **已知问题（Windows）**：受 OpenIDEA WebView 限制，插件自定义弹窗（默认入口）无法在打开时自动锁定键盘焦点——打开后需先用**鼠标点击一下输入框**才能输入，之后一切正常。介意这一步的 Windows 用户请改用「原生搜索」入口（打开即可打字）。
 
 快捷键可以在 **Settings › Keymap** 中修改，命令名分别是 `API Search: 搜索接口`（原生）与 `API Search (自定义): 富样式搜索`（插件自定义）。
 

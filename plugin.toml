@@ -37,12 +37,12 @@ height = 640
 # 作为搜索弹窗应当常驻，故用普通模态对话框。
 
 [[contributes.keymaps]]
-command = "search"
+command = "search-web"
 key = "Ctrl+Alt+Slash"
 mac = "Meta+Ctrl+Slash"
 
 [[contributes.keymaps]]
-command = "search-web"
+command = "search"
 key = "Ctrl+Alt+G"
 mac = "Meta+Alt+G"
 
