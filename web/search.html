@@ -407,9 +407,21 @@ window.addEventListener("keydown", event => {
 }, true);
 
 input.focus();
+// 临时诊断：Windows 弹窗焦点问题定位（确认后删除）
+let debugFocusEvents = 0;
+window.addEventListener("focus", () => debugFocusEvents++, true);
+window.addEventListener("blur", () => debugFocusEvents++, true);
+setInterval(() => {
+  const el = document.getElementById("focus-debug");
+  if (!el) return;
+  const a = document.activeElement;
+  el.textContent = `hasFocus=${document.hasFocus()} active=${a === input ? "#q" : a?.id || a?.tagName} winFocusEvents=${debugFocusEvents}`;
+}, 200);
+
 send({ op: "state" });
 // 桥不可用（例如本地静态预览）时没有 state 回包，兜底照常扫描
 setTimeout(() => applyInitialQuery(""), 400);
 </script>
+<div id="focus-debug" style="position:fixed;bottom:0;left:0;z-index:9999;font:12px/1.6 monospace;background:#fff3b0;color:#000;padding:2px 8px;border-top:1px solid #888;">—</div>
 </body>
 </html>
